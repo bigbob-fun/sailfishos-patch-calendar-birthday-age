@@ -4,7 +4,9 @@ In the Events view, the Calendar widget lists a contact's birthday as "All day |
 
 Tested only on the **Jolla Phone (2026)** with **Sailfish OS 5.2.0.22**.
 
-![Before and after (names and town hidden)](screenshots/before-after.png)
+Discussion and feedback: https://forum.sailfishos.org/t/37700
+
+![Before and after (fake names, town hidden)](screenshots/before-after.png)
 
 ## What changes
 
