@@ -1,11 +1,11 @@
 --- a/usr/lib64/qt5/qml/Sailfish/Calendar/CalendarWidget.qml
 +++ b/usr/lib64/qt5/qml/Sailfish/Calendar/CalendarWidget.qml
-@@ -27,10 +27,51 @@
+@@ -27,10 +27,42 @@
      property int maximumDaysHence: 6 // less than one week to prevent ambiguity in weekday names
      property int eventDisplayTime: 900
  
 -    property int labelLeftMargin: icon.x + icon.width + Theme.paddingMedium + Theme.paddingSmall
-+    // 1.4.0: rows start at the page margin; layout = week title (centred), calendar icon, day header, rows
++    // 1.4.0: rows start at the page margin; layout = week title (centred), calendar icon, rows (1.9.0: no day headers, each row names its day)
 +    property int labelLeftMargin: Theme.horizontalPageMargin
      property real rightMargin: Screen.sizeCategory >= Screen.Large ? Theme.paddingLarge : Theme.horizontalPageMargin
      property real maxTimeLabelWidth
@@ -41,19 +41,10 @@
 +        return found
 +    }
 +
-+    function dayHasOtherEvents(label) {
-+        for (var i = 0; i < repeater.count; ++i) {
-+            var it = repeater.itemAt(i)
-+            if (it && !it.isWeek && !it.isBirthdayRow && it.dateLabel === label)
-+                return true
-+        }
-+        return false
-+    }
-+
      signal requestUnlock
      signal checkPendingAction
      signal cancelPendingAction
-@@ -134,7 +175,7 @@
+@@ -134,7 +166,7 @@
      }
  
      Item {
@@ -62,7 +53,7 @@
          HighlightImage {
              id: icon
  
-@@ -147,14 +188,41 @@
+@@ -147,14 +179,18 @@
          id: repeater
  
          model: eventsModel
@@ -79,51 +70,30 @@
 +            // week-number events from a calendar, if any, are hidden: the title is computed (1.7.0)
 +            property bool isWeek: allDay && /^(Semaine|Week) [0-9]+ (de|of) [0-9]{4}$/.test(displayLabel)
 +            property bool isBirthdayRow: delegate.isBirthday
-+            // first row (of any kind) of its day: carries the centred week title
-+            property bool firstOfDay: {
-+                calendarWidget.itemsRevision
-+                for (var i = 0; i < model.index; ++i) {
-+                    var it = repeater.itemAt(i)
-+                    if (it && it.dateLabel === dateLabel)
-+                        return false
-+                }
-+                return true
-+            }
-+            // first visible (non-week) row of its day: carries the day header.
-+            // 1.6.0: no header when the day only holds birthdays (their date line names the day)
-+            property bool showHeader: {
-+                calendarWidget.itemsRevision
-+                if (isWeek || !calendarWidget.dayHasOtherEvents(dateLabel))
-+                    return false
-+                for (var i = 0; i < model.index; ++i) {
-+                    var it = repeater.itemAt(i)
-+                    if (it && !it.isWeek && it.dateLabel === dateLabel)
-+                        return false
-+                }
-+                return true
-+            }
 +            property string weekTitle: model.index === 0 ? calendarWidget.isoWeekTitle(startTime < eventsModel.startDate
 +                                                                                      ? eventsModel.startDate : startTime) : ""
              property bool actionPending // action postponed until device is unlocked
  
              enabled: active
-@@ -162,7 +230,59 @@
+@@ -162,21 +198,61 @@
              opacity: active ? 1.0 : 0.0
              Behavior on opacity { FadeAnimator {} }
              height: active ? implicitHeight : 0
 -            topPadding: model.index !== 0 && showHeader ? Theme.paddingMedium : 0
-+            // 1.6.3: no extra day gap before a birthday-only day (no header): rows keep their own padding
-+            topPadding: model.index !== 0 && firstOfDay && calendarWidget.dayHasOtherEvents(dateLabel)
-+                        ? Theme.paddingMedium : 0
-+
-+            Label {
+ 
+             Label {
+-                visible: showHeader
+-                x: labelLeftMargin
+-                width: parent.width - x
 +                visible: weekTitle.length > 0
 +                width: parent.width
 +                horizontalAlignment: Text.AlignHCenter
-+                truncationMode: TruncationMode.Fade
+                 truncationMode: TruncationMode.Fade
+-                font.pixelSize: Theme.fontSizeSmall
 +                // 1.6.5: same size/colour as the "Anniversaire" title
 +                font.pixelSize: Theme.fontSizeMedium
-+                color: Theme.highlightColor
+                 color: Theme.highlightColor
+-                text: showHeader ? dateLabel : ""
 +                text: weekTitle
 +            }
 +
@@ -134,8 +104,7 @@
 +                height: Theme.paddingLarge
 +            }
 +
-+            // calendar icon + title on their own line, above the first day header;
-+            // followed by the same gap as between two day groups (2 * paddingMedium)
++            // calendar icon + title on their own line, above the first row
 +            Item {
 +                visible: model.index === 0
 +                width: parent.width
@@ -164,15 +133,13 @@
 +                            return calendarWidget.onlyBirthdays() ? (fr ? "Anniversaire" : "Birthdays")
 +                                                                  : (fr ? "Agenda" : "Calendar") }
 +                }
-+            }
+             }
  
-             Label {
-                 visible: showHeader
-@@ -177,6 +297,7 @@
              CalendarWidgetDelegate {
                  id: delegate
  
 +                visible: !isWeek
++                scrollTitle: calendarWidget.enableUpdates && active && !isWeek
                  labelLeftMargin: calendarWidget.labelLeftMargin
                  pixelSize: timeLabelMetrics.font.pixelSize
                  maxTimeLabelWidth: calendarWidget.maxTimeLabelWidth
@@ -186,19 +153,25 @@
  
  BackgroundItem {
      id: delegate
-@@ -18,6 +19,32 @@
+@@ -16,9 +17,54 @@
+     property int pixelSize              // the size of the font used for date/time labels
+     property real maxTimeLabelWidth     // calculated via font metrics on long day names / time strings
      property real labelLeftMargin       // the margin to use, left of the date/time labels
++    property bool scrollTitle           // 1.9.2: long titles scroll while this is true (events view shown)
      property bool isToday               // whether the date of the event is today
  
-+    // bigbob.fun-calendar-birthday-age 1.4.0: contact birthdays drawn like the Nokia N9 events feed
+-    property real timeWidth: timeLabel.implicitWidth
++    // bigbob.fun-calendar-birthday-age 1.9.0: every event uses the birthday layout; appointments get a
++    // calendar icon instead of the cake and "dd/MM/yy à hh:mm" instead of "toute la journée".
++    // 1.4.0: contact birthdays drawn like the Nokia N9 events feed
 +    // (cake icon, "Name (age)" in highlight colour, bell when a reminder is set,
 +    //  then a small line "dd/MM/yy toute la journée").
 +    readonly property bool isBirthday: allDay
 +            && (String(instanceId).indexOf("com.nokia.birthday/") === 0
 +                || calendarUid === "b1376da7-5555-1111-2222-227549c4e570")
-+    // The series DTSTART holds the real birth date; only queried for birthdays.
++    // The series DTSTART holds the real birth date; also queried for the reminder bell.
 +    readonly property var birthEvent: birthQuery.item ? birthQuery.item.event : null
-+    property int birthYear: birthEvent && birthEvent.startTime ? birthEvent.startTime.getFullYear() : 0
++    property int birthYear: isBirthday && birthEvent && birthEvent.startTime ? birthEvent.startTime.getFullYear() : 0
 +    property int age: birthYear > 1900 && birthYear < startTime.getFullYear()
 +                      ? startTime.getFullYear() - birthYear : 0
 +    property bool hasReminder: !!birthEvent && birthEvent.reminder >= 0
@@ -207,7 +180,7 @@
 +
 +    Loader {
 +        id: birthQuery
-+        active: delegate.isBirthday
++        active: true
 +        sourceComponent: Component {
 +            NemoCalendar.EventQuery {
 +                instanceId: delegate.birthdayInstanceId
@@ -216,27 +189,54 @@
 +        }
 +    }
 +
-     property real timeWidth: timeLabel.implicitWidth
++    property real timeWidth: 0 // 1.9.0: no time column any more
++    // an event started on an earlier day is listed as today: show today's date next to "Today"
++    property date shownDate: isToday && startTime < new Date() ? new Date() : startTime
++    // 1.9.4: ISO 8601 week number of the event, at the end of every title
++    function isoWeek(date) {
++        var t = new Date(date.getFullYear(), date.getMonth(), date.getDate())
++        t.setDate(t.getDate() - (t.getDay() + 6) % 7 + 3)
++        var firstThursday = new Date(t.getFullYear(), 0, 4)
++        firstThursday.setDate(firstThursday.getDate() - (firstThursday.getDay() + 6) % 7 + 3)
++        return 1 + Math.round((t - firstThursday) / 604800000)
++    }
++    property string weekLabel: (Qt.locale().name.indexOf("fr") === 0 ? " (semaine %1)" : " (week %1)").arg(isoWeek(shownDate))
++    property string whenLabel: allDay
++                               //% "All day"
++                               ? qsTrId("sailfish_calendar-la-all_day").toLocaleLowerCase()
++                               : (Qt.locale().name.indexOf("fr") === 0 ? "à " : "")
++                                 + Format.formatDate(startTime, Formatter.TimeValue)
      property string dateLabel: {
          if (isToday) {
-@@ -30,7 +57,8 @@
+             //% "Today"
+@@ -30,42 +76,108 @@
      }
  
      width: parent.width
 -    height: row.height + 2*Theme.paddingMedium
-+    // 1.6.4: tighter rows for birthdays (smaller gap between two birthdays)
-+    height: row.height + 2*(isBirthday ? Theme.paddingSmall : Theme.paddingMedium)
++    // 1.6.4: tighter rows (smaller gap between two events)
++    height: row.height + 2*Theme.paddingSmall
  
      Row {
          id: row
-@@ -39,9 +67,28 @@
-         width: parent.width - x
+ 
+         x: labelLeftMargin
+-        width: parent.width - x
++        width: parent.width - x - Theme.horizontalPageMargin // 1.9.1: right margin
          spacing: Theme.paddingSmall
          anchors.verticalCenter: parent.verticalCenter
+-        Label {
+-            id: timeLabel
 +        Item {
 +            id: cakeColumn
-+
-+            visible: isBirthday
+ 
+-            width: Math.max(maxTimeLabelWidth, implicitWidth)
+-            color: highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
+-            font.pixelSize: delegate.pixelSize
+-            font.strikeout: cancelled
+-            //% "All day"
+-            text: allDay ? qsTrId("sailfish_calendar-la-all_day")
+-                         : Format.formatDate(startTime, Formatter.TimeValue)
 +            // 1.4.0: no empty time column, the cake stays against the colour bar
 +            width: cakeIcon.width
 +            height: cakeIcon.height
@@ -245,72 +245,98 @@
 +                id: cakeIcon
 +                // right-aligned: the cake sits against the colour bar and the name, as on the N9
 +                anchors.right: parent.right
-+                source: "image://theme/icon-lock-birthday"
++                source: isBirthday ? "image://theme/icon-lock-birthday" : "image://theme/icon-lock-calendar"
 +                highlighted: delegate.highlighted
 +            }
-+        }
-+
-         Label {
-             id: timeLabel
+         }
  
-+            visible: !isBirthday
-+
-             width: Math.max(maxTimeLabelWidth, implicitWidth)
-             color: highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
-             font.pixelSize: delegate.pixelSize
-@@ -55,12 +102,51 @@
+         CalendarColorBar {
              id: colorBar
  
              color: model.color
 -            height: Math.max(timeLabel.height, nameLabel.height)
-+            height: isBirthday ? birthdayColumn.height : Math.max(timeLabel.height, nameLabel.height)
-+        }
-+
++            height: birthdayColumn.height
+         }
+ 
+-        Label {
+-            id: nameLabel
 +        Column {
 +            id: birthdayColumn
-+
-+            visible: isBirthday
+ 
+-            width: parent.width - timeLabel.width - colorBar.width - 2*parent.spacing
+-            color: highlighted ? Theme.highlightColor : Theme.primaryColor
+-            text: CalendarTexts.ensureEventTitle(displayLabel)
+-            truncationMode: TruncationMode.Fade
+-            font.pixelSize: delegate.pixelSize
 +            width: parent.width - cakeColumn.width - colorBar.width - 2*parent.spacing
++            // 1.9.2: a title that does not fit scrolls continuously (two copies, seamless loop)
++            Item {
++                id: titleArea
++
++                readonly property bool tooLong: birthdayName.implicitWidth > width
++                readonly property real loopWidth: birthdayName.implicitWidth + 2*Theme.paddingLarge
++
++                width: Math.min(birthdayName.implicitWidth, birthdayColumn.width)
++                height: birthdayName.height
++                clip: tooLong
++
++                Item {
++                    id: titleStrip
++
++                    Label {
++                        id: birthdayName
++                        color: Theme.highlightColor
++                        text: CalendarTexts.ensureEventTitle(displayLabel) + (age > 0 ? " (" + age + ")" : "") + weekLabel
++                        font.pixelSize: delegate.pixelSize
++                        font.strikeout: cancelled
++                    }
++                    Label {
++                        visible: titleArea.tooLong
++                        x: titleArea.loopWidth
++                        color: birthdayName.color
++                        text: birthdayName.text
++                        font: birthdayName.font
++                    }
++                }
++
++                NumberAnimation {
++                    target: titleStrip
++                    property: "x"
++                    from: 0
++                    to: -titleArea.loopWidth
++                    duration: 1000 * titleArea.loopWidth / (2.5 * delegate.pixelSize) // 2.5 em per second
++                    loops: Animation.Infinite
++                    running: titleArea.tooLong && delegate.scrollTitle
++                    onStopped: titleStrip.x = 0
++                }
++            }
 +            Row {
 +                spacing: Theme.paddingSmall
 +                Label {
-+                    id: birthdayName
++                    id: dateLine
 +                    width: Math.min(implicitWidth, birthdayColumn.width
 +                                    - (bell.visible ? bell.width + parent.spacing : 0))
-+                    color: Theme.highlightColor
-+                    text: CalendarTexts.ensureEventTitle(displayLabel) + (age > 0 ? " (" + age + ")" : "")
++                    color: highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
++                    // 1.6.0: the day name leads the date line (no separate day header)
++                    text: dateLabel + " " + Qt.formatDate(shownDate, "dd/MM/yy") + " " + whenLabel
 +                    truncationMode: TruncationMode.Fade
-+                    font.pixelSize: delegate.pixelSize
++                    font.pixelSize: Theme.fontSizeExtraSmall
 +                }
++                // 1.9.2: the reminder bell follows the date, not the title
 +                HighlightImage {
 +                    id: bell
 +                    visible: hasReminder
-+                    anchors.verticalCenter: birthdayName.verticalCenter
++                    anchors.verticalCenter: dateLine.verticalCenter
 +                    source: "image://theme/icon-lock-alarm"
-+                    sourceSize.height: birthdayName.font.pixelSize * 0.6
++                    height: Math.round(0.8 * Theme.fontSizeExtraSmall) // 1.9.3: slightly smaller
++                    width: height
++                    fillMode: Image.PreserveAspectFit
 +                    color: Theme.highlightColor
 +                }
 +            }
-+            Label {
-+                width: parent.width
-+                color: highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
-+                //% "All day"
-+                // 1.6.0: the day name leads the date line (no separate day header for birthdays)
-+                text: dateLabel + " " + Qt.formatDate(startTime, "dd/MM/yy") + " "
-+                      + qsTrId("sailfish_calendar-la-all_day").toLocaleLowerCase()
-+                truncationMode: TruncationMode.Fade
-+                font.pixelSize: Theme.fontSizeExtraSmall
-+            }
          }
- 
-         Label {
-             id: nameLabel
- 
-+            visible: !isBirthday
-+
-             width: parent.width - timeLabel.width - colorBar.width - 2*parent.spacing
-             color: highlighted ? Theme.highlightColor : Theme.primaryColor
-             text: CalendarTexts.ensureEventTitle(displayLabel)
+     }
+ }
 --- a/usr/share/lipstick-jolla-home-qt5/eventsview/EventsViewList.qml
 +++ b/usr/share/lipstick-jolla-home-qt5/eventsview/EventsViewList.qml
 @@ -149,7 +149,14 @@
